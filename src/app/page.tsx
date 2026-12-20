@@ -40,13 +40,13 @@ const CAPABILITIES = [
     icon: Inbox,
     title: "Unified Lead Capture",
     description:
-      "Capture inquiries from embeddable website forms, authenticated webhooks, CSV imports, and Google Sheets with automatic duplicate detection.",
+      "Capture inquiries from embeddable website forms, authenticated webhooks, and CSV imports with automatic duplicate detection.",
   },
   {
     icon: Sparkles,
     title: "AI Lead Qualification",
     description:
-      "Combine deterministic organization scoring weights with Google Gemini requirement analysis, buying-signal extraction, and score explanations.",
+      "Combine deterministic organization scoring weights with Google Gemini requirement analysis (deterministic fallback in demo mode).",
   },
   {
     icon: Kanban,
@@ -70,13 +70,13 @@ const CAPABILITIES = [
     icon: Calendar,
     title: "Appointments & Scheduling",
     description:
-      "Schedule lead-linked discovery calls with timezone support, conflict checking, and optional Google Calendar integration.",
+      "Schedule lead-linked discovery calls with timezone support and conflict checking (Google Calendar OAuth available for custom client setup).",
   },
   {
     icon: Workflow,
     title: "Workflow & n8n Integrations",
     description:
-      "Trigger business rules automatically and forward qualified leads to authenticated n8n webhooks, Resend, Google Sheets, or Slack.",
+      "Trigger business rules automatically and forward qualified leads to authenticated n8n webhooks or Resend (simulated in demo mode).",
   },
   {
     icon: Users,
@@ -106,7 +106,7 @@ const FAQS = [
   },
   {
     q: "Can I connect my existing CRM or n8n workflows?",
-    a: "Yes. LeadPilot AI includes authenticated inbound lead webhooks with idempotency keys, outbound signed n8n webhook triggers, CSV import/export, and integration adapters for Google Sheets, Google Calendar, Resend, Slack, and HubSpot.",
+    a: "Yes. LeadPilot AI includes authenticated inbound lead webhooks with idempotency keys, outbound n8n webhook triggers, CSV import/export, and a Resend email adapter (simulated in demo mode). Google Calendar, Google Sheets, and HubSpot sync are available as custom client implementation modules and are not active in the public demo.",
   },
   {
     q: "Can the system send follow-up emails automatically?",
@@ -396,25 +396,28 @@ export default function MarketingHomePage() {
                 Connected to Your Stack
               </h2>
               <p className="mt-2 text-sm text-muted">
-                Connect Google Gemini for structured qualification, n8n for extended workflow
-                orchestration, Resend for authorized email delivery, and Google Workspace for
-                scheduling and reporting.
+                Connect Google Gemini, n8n webhooks, and Resend with your own credentials for live
+                production use (simulated in demo mode). Google Calendar, Google Sheets, and HubSpot
+                are available as custom client implementation modules.
               </p>
-              <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {[
-                  "Google Gemini",
-                  "n8n Webhooks",
-                  "Google Sheets",
-                  "Google Calendar",
-                  "Resend Email",
-                  "HubSpot / Slack",
-                ].map((name) => (
+                  { name: "Google Gemini", status: "Optional · Demo Simulated" },
+                  { name: "n8n Webhooks", status: "Implemented · Config Required" },
+                  { name: "Resend Email", status: "Implemented · Demo Simulated" },
+                  { name: "Google Calendar", status: "Not Implemented (Custom Setup)" },
+                  { name: "Google Sheets", status: "Not Implemented (Custom Setup)" },
+                  { name: "HubSpot / Slack", status: "Not Implemented (Custom Setup)" },
+                ].map((item) => (
                   <div
-                    key={name}
-                    className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-xs font-medium text-foreground"
+                    key={item.name}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-xs"
                   >
-                    <Layers className="h-3.5 w-3.5 text-primary" />
-                    {name}
+                    <span className="flex items-center gap-2 font-medium text-foreground">
+                      <Layers className="h-3.5 w-3.5 text-primary shrink-0" />
+                      {item.name}
+                    </span>
+                    <span className="text-[11px] text-muted">{item.status}</span>
                   </div>
                 ))}
               </div>
