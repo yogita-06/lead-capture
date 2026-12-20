@@ -63,6 +63,12 @@ npm test
 npm run build
 ```
 
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Neon PostgreSQL migrations, Vercel Cron configuration, required environment variables, and rollback procedures, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the 90-second demonstration script and security architecture.
+
+### Known Limitations
+- Google Calendar, Google Sheets, and HubSpot OAuth/API sync are not yet implemented and remain in `not_configured` state.
+- On Windows hosts with Application Control blocking native `.node` or headless Chromium binaries, use `NEXT_TEST_WASM_DIR="$PWD\node_modules\@next\swc-wasm-nodejs"` with `npx next build --webpack` and run Playwright E2E in Ubuntu CI (`.github/workflows/ci.yml`).
+
 ---
 
 ## Repository Structure

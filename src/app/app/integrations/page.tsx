@@ -110,7 +110,8 @@ export default function IntegrationsPage() {
       <div>
         <h1 className="text-xl font-bold text-foreground">Integrations</h1>
         <p className="text-xs text-muted">
-          Live configuration status. Unconfigured providers remain disconnected until credentials are supplied.
+          Live configuration status. Unconfigured providers remain disconnected until verified.
+          Google Calendar, Google Sheets, and HubSpot require OAuth/API credentials in your deployment.
         </p>
       </div>
 

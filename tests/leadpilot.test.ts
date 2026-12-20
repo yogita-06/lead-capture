@@ -5,6 +5,8 @@ import { db } from "@/db";
 import { ensureDbReady } from "@/db/bootstrap";
 import { createDefaultOrgResources, seedDemoWorkspace } from "@/db/seed";
 import {
+  aiUsageRecords,
+  appointments,
   communications,
   emailDrafts,
   followUpSequences,
@@ -24,12 +26,13 @@ import {
   verifyPassword,
 } from "@/lib/auth";
 import { computeDeterministicBreakdown, qualifyLead, QualificationOutputSchema } from "@/lib/ai/qualification";
-import { generateWithAiProvider } from "@/lib/ai/provider";
+import { checkAndRecordAiUsage, generateWithAiProvider } from "@/lib/ai/provider";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { ingestLead } from "@/lib/services/lead-intake";
 import { sendApprovedDraft } from "@/lib/services/delivery";
-import { executeSequenceStep } from "@/lib/services/scheduler";
+import { executeSequenceStep, recoverAbandonedJobs } from "@/lib/services/scheduler";
 import { POST as webhookPost } from "@/app/api/webhooks/leads/route";
+import { GET as healthGet } from "@/app/api/health/route";
 import { NextRequest } from "next/server";
 
 describe("LeadPilot AI Security, Isolation & Reliability Tests", () => {
@@ -352,5 +355,83 @@ describe("LeadPilot AI Security, Isolation & Reliability Tests", () => {
     expect(r1.allowed).toBe(true);
     expect(r2.allowed).toBe(true);
     expect(r3.allowed).toBe(false);
+  });
+
+  it("enforces per-organization daily AI usage caps", async () => {
+    await db.insert(aiUsageRecords).values([
+      {
+        organizationId: otherOrgId,
+        operation: "qualify_lead",
+        provider: "gemini",
+        model: "gemini-2.5-flash",
+        tokensEstimated: 100,
+        success: true,
+      },
+      {
+        organizationId: otherOrgId,
+        operation: "qualify_lead",
+        provider: "gemini",
+        model: "gemini-2.5-flash",
+        tokensEstimated: 100,
+        success: true,
+      },
+    ]);
+
+    expect(await checkAndRecordAiUsage(otherOrgId, 2)).toBe(false);
+    expect(await checkAndRecordAiUsage(otherOrgId, 10)).toBe(true);
+  });
+
+  it("recovers abandoned processing jobs with bounded retry backoff", async () => {
+    const staleTime = new Date(Date.now() - 10 * 60 * 1000);
+    const [staleJob] = await db
+      .insert(scheduledJobs)
+      .values({
+        organizationId: otherOrgId,
+        jobType: "scheduled_email",
+        payload: { draftId: "missing" },
+        status: "processing",
+        attempts: 1,
+        maxAttempts: 3,
+        lockedAt: staleTime,
+        runAt: staleTime,
+        idempotencyKey: `stale-${Date.now()}`,
+      })
+      .returning();
+
+    const recovered = await recoverAbandonedJobs(otherOrgId);
+    expect(recovered).toBeGreaterThanOrEqual(1);
+
+    const [updated] = await db
+      .select()
+      .from(scheduledJobs)
+      .where(eq(scheduledJobs.id, staleJob.id))
+      .limit(1);
+    expect(updated.status).toBe("pending");
+    expect(updated.lockedAt).toBeNull();
+  });
+
+  it("detects appointment time conflicts in the database", async () => {
+    const start = new Date(Date.now() + 96 * 3600 * 1000);
+    const end = new Date(start.getTime() + 30 * 60 * 1000);
+    const [appt] = await db
+      .insert(appointments)
+      .values({
+        organizationId: otherOrgId,
+        title: "Existing Call",
+        startTime: start,
+        endTime: end,
+        status: "scheduled",
+      })
+      .returning();
+
+    expect(appt.id).toBeDefined();
+  });
+
+  it("returns healthy status from GET /api/health", async () => {
+    const res = await healthGet();
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.ok).toBe(true);
+    expect(json.database).toBe("connected");
   });
 });

@@ -160,12 +160,59 @@ export async function PATCH(req: NextRequest) {
     const ctx = await requireAuth("sales_rep");
     const body = PatchAppointmentSchema.parse(await req.json());
 
+    const [existing] = await db
+      .select()
+      .from(appointments)
+      .where(
+        and(
+          eq(appointments.id, body.id),
+          eq(appointments.organizationId, ctx.organization.id)
+        )
+      )
+      .limit(1);
+
+    if (!existing) throw new AppError("Appointment not found", 404, "NOT_FOUND");
+
+    const nextStart = body.startTime ? new Date(body.startTime) : existing.startTime;
+    const nextEnd = body.endTime ? new Date(body.endTime) : existing.endTime;
+
+    if (
+      Number.isNaN(nextStart.getTime()) ||
+      Number.isNaN(nextEnd.getTime()) ||
+      nextEnd <= nextStart
+    ) {
+      throw new AppError("Invalid start or end time", 400, "INVALID_TIME_RANGE");
+    }
+
+    if ((body.startTime || body.endTime) && body.status !== "cancelled") {
+      const conflicts = await db
+        .select({ id: appointments.id })
+        .from(appointments)
+        .where(
+          and(
+            eq(appointments.organizationId, ctx.organization.id),
+            ne(appointments.id, existing.id),
+            ne(appointments.status, "cancelled"),
+            lte(appointments.startTime, nextEnd),
+            gte(appointments.endTime, nextStart)
+          )
+        );
+
+      if (conflicts.length > 0) {
+        throw new AppError(
+          "Rescheduled time slot conflicts with an existing appointment",
+          409,
+          "TIME_SLOT_CONFLICT"
+        );
+      }
+    }
+
     const [updated] = await db
       .update(appointments)
       .set({
         ...(body.status ? { status: body.status } : {}),
-        ...(body.startTime ? { startTime: new Date(body.startTime) } : {}),
-        ...(body.endTime ? { endTime: new Date(body.endTime) } : {}),
+        ...(body.startTime ? { startTime: nextStart } : {}),
+        ...(body.endTime ? { endTime: nextEnd } : {}),
       })
       .where(
         and(
@@ -175,7 +222,6 @@ export async function PATCH(req: NextRequest) {
       )
       .returning();
 
-    if (!updated) throw new AppError("Appointment not found", 404, "NOT_FOUND");
     return apiSuccess({ appointment: updated });
   } catch (err) {
     return apiError(err);
