@@ -43,7 +43,7 @@ export async function ingestLead(input: CreateLeadInput) {
     throw new Error("Organization not found");
   }
 
-  // Idempotency check
+  // Idempotency check before qualification
   if (input.idempotencyKey) {
     const [existingIdem] = await db
       .select()
@@ -60,7 +60,6 @@ export async function ingestLead(input: CreateLeadInput) {
     }
   }
 
-  // Duplicate email check within organization
   const normalizedEmail = input.email.trim().toLowerCase();
   const [duplicateEmail] = await db
     .select()
@@ -112,80 +111,107 @@ export async function ingestLead(input: CreateLeadInput) {
       ? "medium"
       : "low";
 
-  const [createdLead] = await db
-    .insert(leads)
-    .values({
-      organizationId: input.organizationId,
-      stageId: targetStage?.id ?? null,
-      assignedToId: input.assignedToId ?? null,
-      firstName: input.firstName.trim(),
-      lastName: (input.lastName ?? "").trim(),
-      email: normalizedEmail,
-      phone: input.phone ?? null,
-      company: input.company ?? null,
-      website: input.website ?? null,
-      jobTitle: input.jobTitle ?? null,
-      serviceInterested: qualification.relevantService ?? input.serviceInterested ?? null,
-      budgetRange: input.budgetRange ?? null,
-      estimatedValue: input.estimatedValue ?? estimateValueFromBudget(input.budgetRange),
-      timeline: input.timeline ?? null,
-      message: input.message ?? null,
-      sourceName: input.sourceName ?? "manual",
-      qualificationScore: qualification.score,
-      classification: qualification.classification,
-      priority,
-      status: "active",
-      consentGiven: input.consentGiven ?? true,
-      nextFollowUpAt: new Date(Date.now() + 24 * 3600 * 1000),
-      idempotencyKey: input.idempotencyKey ?? null,
-    })
-    .returning();
+  let createdLead: typeof leads.$inferSelect;
+  try {
+    createdLead = await db.transaction(async (tx) => {
+      const [inserted] = await tx
+        .insert(leads)
+        .values({
+          organizationId: input.organizationId,
+          stageId: targetStage?.id ?? null,
+          assignedToId: input.assignedToId ?? null,
+          firstName: input.firstName.trim(),
+          lastName: (input.lastName ?? "").trim(),
+          email: normalizedEmail,
+          phone: input.phone ?? null,
+          company: input.company ?? null,
+          website: input.website ?? null,
+          jobTitle: input.jobTitle ?? null,
+          serviceInterested: qualification.relevantService ?? input.serviceInterested ?? null,
+          budgetRange: input.budgetRange ?? null,
+          estimatedValue: input.estimatedValue ?? estimateValueFromBudget(input.budgetRange),
+          timeline: input.timeline ?? null,
+          message: input.message ?? null,
+          sourceName: input.sourceName ?? "manual",
+          qualificationScore: qualification.score,
+          classification: qualification.classification,
+          priority,
+          status: "active",
+          consentGiven: input.consentGiven ?? false,
+          nextFollowUpAt: new Date(Date.now() + 24 * 3600 * 1000),
+          idempotencyKey: input.idempotencyKey ?? null,
+        })
+        .returning();
 
-  await db.insert(qualificationResults).values({
-    organizationId: input.organizationId,
-    leadId: createdLead.id,
-    score: qualification.score,
-    classification: qualification.classification,
-    requirementSummary: qualification.requirementSummary,
-    relevantService: qualification.relevantService,
-    buyingSignals: qualification.buyingSignals,
-    missingInformation: qualification.missingInformation,
-    recommendedNextAction: qualification.recommendedNextAction,
-    confidence: qualification.confidence,
-    suggestedFollowUpDraft: qualification.suggestedFollowUpDraft,
-    scoreBreakdown: qualification.scoreBreakdown,
-    providerUsed: qualification.providerUsed,
-  });
+      await tx.insert(qualificationResults).values({
+        organizationId: input.organizationId,
+        leadId: inserted.id,
+        score: qualification.score,
+        classification: qualification.classification,
+        requirementSummary: qualification.requirementSummary,
+        relevantService: qualification.relevantService,
+        buyingSignals: qualification.buyingSignals,
+        missingInformation: qualification.missingInformation,
+        recommendedNextAction: qualification.recommendedNextAction,
+        confidence: qualification.confidence,
+        suggestedFollowUpDraft: qualification.suggestedFollowUpDraft,
+        scoreBreakdown: qualification.scoreBreakdown,
+        providerUsed: qualification.providerUsed,
+      });
 
-  await db.insert(activities).values([
-    {
-      organizationId: input.organizationId,
-      leadId: createdLead.id,
-      actorId: input.actorId ?? null,
-      type: "lead_created",
-      title: `Lead captured via ${createdLead.sourceName}`,
-      description: duplicateEmail
-        ? `Note: existing lead with email ${normalizedEmail} detected.`
-        : `Created ${createdLead.firstName} ${createdLead.lastName}`.trim(),
-    },
-    {
-      organizationId: input.organizationId,
-      leadId: createdLead.id,
-      actorId: input.actorId ?? null,
-      type: "qualified",
-      title: `Qualification completed: ${qualification.score}/100 (${qualification.classification})`,
-      description: qualification.recommendedNextAction,
-    },
-  ]);
+      await tx.insert(activities).values([
+        {
+          organizationId: input.organizationId,
+          leadId: inserted.id,
+          actorId: input.actorId ?? null,
+          type: "lead_created",
+          title: `Lead captured via ${inserted.sourceName}`,
+          description: duplicateEmail
+            ? `Note: existing lead with email ${normalizedEmail} detected.`
+            : `Created ${inserted.firstName} ${inserted.lastName}`.trim(),
+        },
+        {
+          organizationId: input.organizationId,
+          leadId: inserted.id,
+          actorId: input.actorId ?? null,
+          type: "qualified",
+          title: `Qualification completed: ${qualification.score}/100 (${qualification.classification})`,
+          description: qualification.recommendedNextAction,
+        },
+      ]);
 
-  if (qualification.score >= 70) {
-    await db.insert(notifications).values({
-      organizationId: input.organizationId,
-      type: "new_qualified_lead",
-      title: `New ${qualification.classification} lead (${qualification.score}/100)`,
-      message: `${createdLead.firstName} ${createdLead.lastName} from ${createdLead.company ?? "Direct"} via ${createdLead.sourceName}`,
-      href: `/app/leads/${createdLead.id}`,
+      if (qualification.score >= 70) {
+        await tx.insert(notifications).values({
+          organizationId: input.organizationId,
+          type: "new_qualified_lead",
+          title: `New ${qualification.classification} lead (${qualification.score}/100)`,
+          message: `${inserted.firstName} ${inserted.lastName} from ${inserted.company ?? "Direct"} via ${inserted.sourceName}`,
+          href: `/app/leads/${inserted.id}`,
+        });
+      }
+
+      return inserted;
     });
+  } catch (err: unknown) {
+    // Handle concurrent duplicate idempotencyKey race condition (PostgreSQL unique violation 23505)
+    const errObj = err as { code?: string; cause?: { code?: string } };
+    const code = errObj?.code ?? errObj?.cause?.code;
+    if (code === "23505" && input.idempotencyKey) {
+      const [existing] = await db
+        .select()
+        .from(leads)
+        .where(
+          and(
+            eq(leads.organizationId, input.organizationId),
+            eq(leads.idempotencyKey, input.idempotencyKey)
+          )
+        )
+        .limit(1);
+      if (existing) {
+        return { lead: existing, duplicate: true, idempotentHit: true };
+      }
+    }
+    throw err;
   }
 
   await triggerWorkflowsForEvent({
@@ -211,12 +237,12 @@ export async function ingestLead(input: CreateLeadInput) {
 }
 
 function estimateValueFromBudget(budget?: string | null): number {
-  if (!budget) return 3500;
+  if (!budget || budget.trim().length === 0) return 0;
   const b = budget.toLowerCase();
   if (b.includes("35,000") || b.includes("50,000")) return 35000;
   if (b.includes("15,000") || b.includes("25,000")) return 20000;
   if (b.includes("8,000") || b.includes("10,000")) return 10000;
   if (b.includes("3,000") || b.includes("5,000")) return 5000;
   if (b.includes("1,500") || b.includes("2,000")) return 2500;
-  return 3500;
+  return 0;
 }

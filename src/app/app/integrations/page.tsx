@@ -110,7 +110,8 @@ export default function IntegrationsPage() {
       <div>
         <h1 className="text-xl font-bold text-foreground">Integrations</h1>
         <p className="text-xs text-muted">
-          Live configuration status. Unconfigured providers remain disconnected until credentials are supplied.
+          Live configuration status. Unconfigured providers remain disconnected until verified.
+          Google Calendar, Google Sheets, and HubSpot require OAuth/API credentials in your deployment.
         </p>
       </div>
 
@@ -122,15 +123,32 @@ export default function IntegrationsPage() {
             configKey: "endpoint",
             placeholder: "Configuration value",
           };
-          const isConnected = item.status === "connected" || item.envConfigured;
+          const isConnected = item.status === "connected";
+          const isUntested = item.status === "configured_untested" || item.envConfigured;
           return (
             <Card key={item.id}>
               <CardHeader
                 title={info.title}
                 description={info.desc}
                 action={
-                  <Badge variant={isConnected ? "success" : "neutral"}>
-                    {isConnected ? "Connected" : "Not configured"}
+                  <Badge
+                    variant={
+                      isConnected
+                        ? "success"
+                        : item.status === "error"
+                        ? "danger"
+                        : isUntested
+                        ? "warning"
+                        : "neutral"
+                    }
+                  >
+                    {isConnected
+                      ? "Connected"
+                      : item.status === "error"
+                      ? "Error"
+                      : isUntested
+                      ? "Configured (Untested)"
+                      : "Not configured"}
                   </Badge>
                 }
               />

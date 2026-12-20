@@ -6,6 +6,7 @@ import { db } from "@/db";
 import { ensureDbReady } from "@/db/bootstrap";
 import { organizations, webhookEvents } from "@/db/schema";
 import { apiError, apiSuccess, AppError } from "@/lib/api-response";
+import { hashToken } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { ingestLead } from "@/lib/services/lead-intake";
 
@@ -23,25 +24,31 @@ const WebhookLeadSchema = z.object({
   budget: z.string().optional(),
   timeline: z.string().optional(),
   source: z.string().optional(),
+  consentGiven: z.boolean().optional(),
 });
+
+function timingSafeMatch(aStr: string, bStr: string): boolean {
+  const a = Buffer.from(aStr);
+  const b = Buffer.from(bStr);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 export async function POST(req: NextRequest) {
   try {
     await ensureDbReady();
     const ip = req.headers.get("x-forwarded-for") || "local";
-    const rl = checkRateLimit(`webhook:${ip}`, 60, 60_000);
+    const rl = await checkRateLimit(`webhook:${ip}`, 60, 60_000);
     if (!rl.allowed) {
       throw new AppError("Webhook rate limit exceeded", 429, "RATE_LIMITED");
     }
 
-    const expectedSecret = process.env.N8N_WEBHOOK_SECRET;
-    if (expectedSecret && expectedSecret.trim().length > 0) {
-      const provided = req.headers.get("x-webhook-secret") || "";
-      const a = Buffer.from(provided);
-      const b = Buffer.from(expectedSecret);
-      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-        throw new AppError("Invalid webhook secret", 401, "INVALID_WEBHOOK_SECRET");
-      }
+    const providedSecret = req.headers.get("x-webhook-secret")?.trim() || "";
+    if (!providedSecret) {
+      throw new AppError(
+        "Missing x-webhook-secret authentication header",
+        401,
+        "MISSING_WEBHOOK_SECRET"
+      );
     }
 
     const rawBody = await req.json();
@@ -54,11 +61,27 @@ export async function POST(req: NextRequest) {
       .limit(1);
 
     if (!org) {
-      throw new AppError("Organization not found", 404, "ORG_NOT_FOUND");
+      throw new AppError("Invalid webhook credentials or organization", 401, "WEBHOOK_UNAUTHORIZED");
+    }
+
+    // Organization-specific webhook authorization
+    let authorized = false;
+    if (org.webhookSecretHash) {
+      const providedHash = hashToken(providedSecret);
+      authorized = timingSafeMatch(providedHash, org.webhookSecretHash);
+    } else if (
+      process.env.N8N_WEBHOOK_SECRET?.trim() &&
+      process.env.ALLOW_SHARED_WEBHOOK_SECRET === "true"
+    ) {
+      authorized = timingSafeMatch(providedSecret, process.env.N8N_WEBHOOK_SECRET.trim());
+    }
+
+    if (!authorized) {
+      throw new AppError("Invalid organization webhook secret", 401, "INVALID_WEBHOOK_SECRET");
     }
 
     const idempotencyKey =
-      req.headers.get("x-idempotency-key") ||
+      req.headers.get("x-idempotency-key")?.trim() ||
       crypto.createHash("sha256").update(JSON.stringify(rawBody)).digest("hex");
 
     const [existingEvent] = await db
@@ -96,6 +119,7 @@ export async function POST(req: NextRequest) {
       timeline: body.timeline,
       message: body.use_case,
       sourceName: body.source || "n8n Webhook",
+      consentGiven: body.consentGiven ?? false,
       idempotencyKey,
     });
 
@@ -103,7 +127,7 @@ export async function POST(req: NextRequest) {
       organizationId: org.id,
       source: body.source || "n8n",
       idempotencyKey,
-      payload: rawBody,
+      payload: { email: body.email, source: body.source ?? "n8n" },
       status: "processed",
     });
 

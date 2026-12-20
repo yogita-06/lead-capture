@@ -5,6 +5,7 @@ import {
   activities,
   emailDrafts,
   leads,
+  organizationMembers,
   pipelineStages,
   users,
   workflowExecutionLogs,
@@ -59,7 +60,9 @@ export async function GET(req: NextRequest) {
         .limit(10),
       db
         .select({ id: users.id, name: users.name })
-        .from(users),
+        .from(organizationMembers)
+        .innerJoin(users, eq(organizationMembers.userId, users.id))
+        .where(eq(organizationMembers.organizationId, ctx.organization.id)),
     ]);
 
     const now = new Date();

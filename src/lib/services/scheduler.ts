@@ -1,7 +1,8 @@
-import { and, eq, lte, sql } from "drizzle-orm";
+import { and, eq, gte, lt, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appointments,
+  communications,
   emailDrafts,
   emailTemplates,
   followUpSequences,
@@ -13,7 +14,41 @@ import {
 } from "@/db/schema";
 import { sendApprovedDraft } from "./delivery";
 
+const ABANDONED_LOCK_MS = 5 * 60 * 1000;
+
+export async function recoverAbandonedJobs(organizationId?: string) {
+  const staleCutoff = new Date(Date.now() - ABANDONED_LOCK_MS);
+  const staleJobs = await db
+    .select()
+    .from(scheduledJobs)
+    .where(
+      and(
+        eq(scheduledJobs.status, "processing"),
+        lt(scheduledJobs.lockedAt, staleCutoff),
+        ...(organizationId ? [eq(scheduledJobs.organizationId, organizationId)] : [])
+      )
+    );
+
+  for (const job of staleJobs) {
+    const nextStatus = job.attempts >= job.maxAttempts ? "failed" : "pending";
+    const backoffMs = Math.pow(2, Math.max(1, job.attempts)) * 60_000;
+    await db
+      .update(scheduledJobs)
+      .set({
+        status: nextStatus,
+        lockedAt: null,
+        runAt: new Date(Date.now() + backoffMs),
+        lastError: "Recovered abandoned processing lock after timeout",
+      })
+      .where(and(eq(scheduledJobs.id, job.id), eq(scheduledJobs.status, "processing")));
+  }
+
+  return staleJobs.length;
+}
+
 export async function processDueScheduledJobs(organizationId?: string) {
+  await recoverAbandonedJobs(organizationId);
+
   const now = new Date();
   const dueJobs = await db
     .select()
@@ -30,7 +65,6 @@ export async function processDueScheduledJobs(organizationId?: string) {
   const results: Array<{ id: string; status: string; detail?: string }> = [];
 
   for (const job of dueJobs) {
-    // Atomic claim: only transition if still pending
     const claimed = await db
       .update(scheduledJobs)
       .set({
@@ -61,16 +95,23 @@ export async function processDueScheduledJobs(organizationId?: string) {
 
       await db
         .update(scheduledJobs)
-        .set({ status: "completed" })
+        .set({ status: "completed", lockedAt: null })
         .where(eq(scheduledJobs.id, job.id));
 
       results.push({ id: job.id, status: "completed" });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const nextStatus = job.attempts + 1 >= job.maxAttempts ? "failed" : "pending";
+      const nextAttempt = job.attempts + 1;
+      const nextStatus = nextAttempt >= job.maxAttempts ? "failed" : "pending";
+      const backoffMs = Math.pow(2, nextAttempt) * 60_000;
       await db
         .update(scheduledJobs)
-        .set({ status: nextStatus, lastError: msg.slice(0, 400) })
+        .set({
+          status: nextStatus,
+          lockedAt: null,
+          runAt: nextStatus === "pending" ? new Date(Date.now() + backoffMs) : job.runAt,
+          lastError: msg.slice(0, 400),
+        })
         .where(eq(scheduledJobs.id, job.id));
       results.push({ id: job.id, status: nextStatus, detail: msg });
     }
@@ -119,29 +160,48 @@ export async function executeSequenceStep(organizationId: string, enrollmentId: 
     return { skipped: true, reason: "Lead not found" };
   }
 
-  // Evaluate stop conditions
+  // Evaluate stop conditions including inbound replies
   let stopReason: string | null = null;
-  if (lead.optedOut || lead.status === "opted_out") stopReason = "lead_opted_out";
-  else if (lead.status === "won") stopReason = "marked_won";
-  else if (lead.status === "lost") stopReason = "marked_lost";
-  else {
-    const [meeting] = await db
-      .select()
-      .from(appointments)
+  if (lead.optedOut || lead.status === "opted_out") {
+    stopReason = "lead_opted_out";
+  } else if (lead.status === "won") {
+    stopReason = "marked_won";
+  } else if (lead.status === "lost") {
+    stopReason = "marked_lost";
+  } else {
+    const [inboundReply] = await db
+      .select({ id: communications.id })
+      .from(communications)
       .where(
         and(
-          eq(appointments.leadId, lead.id),
-          eq(appointments.status, "scheduled")
+          eq(communications.leadId, lead.id),
+          eq(communications.organizationId, organizationId),
+          eq(communications.direction, "inbound"),
+          gte(communications.createdAt, enrollment.createdAt)
         )
       )
       .limit(1);
-    if (meeting) stopReason = "meeting_booked";
+    if (inboundReply) {
+      stopReason = "lead_replied";
+    } else {
+      const [meeting] = await db
+        .select({ id: appointments.id })
+        .from(appointments)
+        .where(
+          and(
+            eq(appointments.leadId, lead.id),
+            eq(appointments.status, "scheduled")
+          )
+        )
+        .limit(1);
+      if (meeting) stopReason = "meeting_booked";
+    }
   }
 
   if (stopReason) {
     await db
       .update(sequenceEnrollments)
-      .set({ status: "stopped", stopReason, updatedAt: new Date() })
+      .set({ status: "stopped", stopReason, nextRunAt: null, updatedAt: new Date() })
       .where(eq(sequenceEnrollments.id, enrollment.id));
     return { stopped: true, stopReason };
   }
@@ -157,7 +217,7 @@ export async function executeSequenceStep(organizationId: string, enrollmentId: 
   if (!currentStep) {
     await db
       .update(sequenceEnrollments)
-      .set({ status: "completed", updatedAt: new Date() })
+      .set({ status: "completed", nextRunAt: null, updatedAt: new Date() })
       .where(eq(sequenceEnrollments.id, enrollment.id));
     return { completed: true };
   }
@@ -171,7 +231,12 @@ export async function executeSequenceStep(organizationId: string, enrollmentId: 
     const [tpl] = await db
       .select()
       .from(emailTemplates)
-      .where(eq(emailTemplates.id, currentStep.templateId))
+      .where(
+        and(
+          eq(emailTemplates.id, currentStep.templateId),
+          eq(emailTemplates.organizationId, organizationId)
+        )
+      )
       .limit(1);
     if (tpl) {
       const [org] = await db
@@ -196,40 +261,43 @@ export async function executeSequenceStep(organizationId: string, enrollmentId: 
   }
 
   const idempotencyKey = `seq_${enrollment.id}_step_${currentStep.stepOrder}`;
-  const [existingDraft] = await db
-    .select()
-    .from(emailDrafts)
-    .where(
-      and(
-        eq(emailDrafts.organizationId, organizationId),
-        eq(emailDrafts.idempotencyKey, idempotencyKey)
-      )
-    )
-    .limit(1);
-
-  if (!existingDraft) {
-    await db.insert(emailDrafts).values({
+  await db
+    .insert(emailDrafts)
+    .values({
       organizationId,
       leadId: lead.id,
       templateId: currentStep.templateId,
       subject,
       body,
-      status: "draft", // Draft-first human approval by default!
+      status: "draft",
       deliveryMode: "simulated",
       idempotencyKey,
-    });
-  }
+    })
+    .onConflictDoNothing();
 
   const nextStep = sortedSteps.find((s) => s.stepOrder > currentStep.stepOrder);
   if (nextStep) {
+    const nextRunAt = new Date(Date.now() + nextStep.delayDays * 24 * 3600 * 1000);
     await db
       .update(sequenceEnrollments)
       .set({
         currentStep: nextStep.stepOrder,
-        nextRunAt: new Date(Date.now() + nextStep.delayDays * 24 * 3600 * 1000),
+        nextRunAt,
         updatedAt: new Date(),
       })
       .where(eq(sequenceEnrollments.id, enrollment.id));
+
+    // Enqueue durable scheduled job for the next step
+    await db
+      .insert(scheduledJobs)
+      .values({
+        organizationId,
+        jobType: "sequence_step",
+        payload: { enrollmentId: enrollment.id },
+        runAt: nextRunAt,
+        idempotencyKey: `enroll_${enrollment.id}_step_${nextStep.stepOrder}`,
+      })
+      .onConflictDoNothing();
   } else {
     await db
       .update(sequenceEnrollments)
@@ -237,5 +305,5 @@ export async function executeSequenceStep(organizationId: string, enrollmentId: 
       .where(eq(sequenceEnrollments.id, enrollment.id));
   }
 
-  return { draftCreated: true, stepOrder: currentStep.stepOrder };
+  return { draftCreated: true, stepOrder: currentStep.stepOrder, nextStep: nextStep?.stepOrder ?? null };
 }

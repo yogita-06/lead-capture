@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
@@ -44,7 +44,11 @@ export async function GET() {
       .where(eq(followUpSequences.organizationId, ctx.organization.id))
       .orderBy(desc(followUpSequences.createdAt));
 
-    const allSteps = await db.select().from(sequenceSteps);
+    const seqIds = seqs.map((s) => s.id);
+    const allSteps =
+      seqIds.length > 0
+        ? await db.select().from(sequenceSteps).where(inArray(sequenceSteps.sequenceId, seqIds))
+        : [];
     const enrollments = await db
       .select({
         id: sequenceEnrollments.id,

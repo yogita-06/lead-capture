@@ -17,6 +17,7 @@ export default function RegisterPage() {
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [organizationName, setOrganizationName] = React.useState("");
+  const [inviteCode, setInviteCode] = React.useState("");
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -28,7 +29,7 @@ export default function RegisterPage() {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, password, organizationName }),
+        body: JSON.stringify({ name, email, password, organizationName, inviteCode }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -108,6 +109,17 @@ export default function RegisterPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
+              />
+            </div>
+            <div>
+              <label htmlFor="reg-invite" className="block text-xs font-medium text-foreground mb-1.5">
+                Invite Code (if required)
+              </label>
+              <Input
+                id="reg-invite"
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value)}
+                placeholder="Optional or deployment invite code"
               />
             </div>
 

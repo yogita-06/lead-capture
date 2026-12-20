@@ -57,7 +57,7 @@ function PublicLeadFormContent() {
     budgetRange: "$3,000 - $8,000",
     timeline: "Within 1 month",
     message: "",
-    consentGiven: true,
+    consentGiven: false,
     honeypot: "",
   });
 

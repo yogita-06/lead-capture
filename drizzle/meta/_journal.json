@@ -8,6 +8,13 @@
       "when": 1797751909916,
       "tag": "0000_aberrant_wild_pack",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797755435731,
+      "tag": "0001_confused_red_ghost",
+      "breakpoints": true
     }
   ]
 }

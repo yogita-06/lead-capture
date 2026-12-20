@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { activities, emailDrafts, scheduledJobs } from "@/db/schema";
@@ -13,6 +13,20 @@ const DraftPatchSchema = z.object({
   action: z.enum(["save", "approve", "schedule", "cancel"]).default("save"),
   scheduledFor: z.string().optional(),
 });
+
+async function cancelPendingJobsForDraft(organizationId: string, draftId: string) {
+  await db
+    .update(scheduledJobs)
+    .set({ status: "cancelled" })
+    .where(
+      and(
+        eq(scheduledJobs.organizationId, organizationId),
+        eq(scheduledJobs.jobType, "scheduled_email"),
+        eq(scheduledJobs.status, "pending"),
+        sql`${scheduledJobs.payload}->>'draftId' = ${draftId}`
+      )
+    );
+}
 
 export async function PATCH(
   req: NextRequest,
@@ -30,8 +44,12 @@ export async function PATCH(
       .limit(1);
 
     if (!existing) throw new AppError("Draft not found", 404, "NOT_FOUND");
-    if (existing.status === "sent") {
-      throw new AppError("Cannot modify a draft that has already been sent", 409, "ALREADY_SENT");
+    if (existing.status === "sent" || existing.status === "sending") {
+      throw new AppError(
+        "Cannot modify a draft that is already sending or sent",
+        409,
+        "ALREADY_SENT"
+      );
     }
 
     const now = new Date();
@@ -55,6 +73,9 @@ export async function PATCH(
         title: `Approved follow-up draft: "${body.subject ?? existing.subject}"`,
       });
     } else if (body.action === "schedule") {
+      // Cancel older pending jobs for this draft before scheduling new one
+      await cancelPendingJobsForDraft(ctx.organization.id, existing.id);
+
       const runAt = body.scheduledFor
         ? new Date(body.scheduledFor)
         : new Date(Date.now() + 3600 * 1000);
@@ -74,7 +95,9 @@ export async function PATCH(
         })
         .onConflictDoNothing();
     } else if (body.action === "cancel") {
+      await cancelPendingJobsForDraft(ctx.organization.id, existing.id);
       updates.status = "cancelled";
+      updates.scheduledFor = null;
     }
 
     const [updated] = await db

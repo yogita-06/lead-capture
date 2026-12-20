@@ -9,11 +9,30 @@ import { AppError } from "./api-response";
 
 const SESSION_COOKIE = "leadpilot_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+const PLACEHOLDER_SECRET = "replace-with-a-secure-random-32-char-secret";
 
-function getAuthSecret(): Uint8Array {
-  const secret =
-    process.env.AUTH_SECRET || "leadpilot-dev-only-fallback-secret-change-in-production-32ch";
-  return new TextEncoder().encode(secret);
+const globalForAuth = globalThis as unknown as {
+  __leadpilotDevAuthSecret?: string;
+};
+
+export function getAuthSecret(): Uint8Array {
+  const configured = process.env.AUTH_SECRET?.trim();
+  const isBuild = process.env.NEXT_PHASE === "phase-production-build";
+
+  if (configured && configured.length >= 32 && configured !== PLACEHOLDER_SECRET) {
+    return new TextEncoder().encode(configured);
+  }
+
+  if (process.env.NODE_ENV === "production" && !isBuild) {
+    throw new Error(
+      "FATAL: AUTH_SECRET must be set to a cryptographically random string of at least 32 characters in production."
+    );
+  }
+
+  if (!globalForAuth.__leadpilotDevAuthSecret) {
+    globalForAuth.__leadpilotDevAuthSecret = crypto.randomBytes(32).toString("hex");
+  }
+  return new TextEncoder().encode(globalForAuth.__leadpilotDevAuthSecret);
 }
 
 export async function hashPassword(password: string): Promise<string> {
@@ -72,11 +91,14 @@ export async function createUserSession(
     .returning();
 
   const token = await signSessionToken({ sessionId: created.id, userId });
+  const isHttps =
+    process.env.VERCEL === "1" ||
+    Boolean(process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://"));
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: process.env.NODE_ENV === "production" && isHttps,
     path: "/",
     maxAge: SESSION_TTL_SECONDS,
   });
@@ -225,4 +247,28 @@ export async function requireAuth(minimumRole: OrgRole = "viewer"): Promise<Auth
     );
   }
   return ctx;
+}
+
+export async function assertUserInOrganization(
+  organizationId: string,
+  userId: string
+): Promise<void> {
+  const [membership] = await db
+    .select({ id: organizationMembers.id })
+    .from(organizationMembers)
+    .where(
+      and(
+        eq(organizationMembers.organizationId, organizationId),
+        eq(organizationMembers.userId, userId)
+      )
+    )
+    .limit(1);
+
+  if (!membership) {
+    throw new AppError(
+      "Referenced user does not belong to this organization",
+      403,
+      "FORBIDDEN_CROSS_TENANT"
+    );
+  }
 }

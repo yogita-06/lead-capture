@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
   try {
     await ensureDbReady();
     const ip = req.headers.get("x-forwarded-for") || "local";
-    const rl = checkRateLimit(`login:${ip}`, 20, 60_000);
+    const rl = await checkRateLimit(`login:${ip}`, 20, 60_000);
     if (!rl.allowed) {
       throw new AppError("Too many login attempts. Please wait a minute.", 429, "RATE_LIMITED");
     }

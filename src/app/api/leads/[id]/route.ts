@@ -16,7 +16,7 @@ import {
   tasks,
 } from "@/db/schema";
 import { apiError, apiSuccess, AppError } from "@/lib/api-response";
-import { requireAuth } from "@/lib/auth";
+import { requireAuth, assertUserInOrganization } from "@/lib/auth";
 import { triggerWorkflowsForEvent } from "@/lib/services/automation";
 
 const LeadPatchSchema = z.object({
@@ -148,7 +148,12 @@ export async function PATCH(
     if (body.estimatedValue !== undefined) updates.estimatedValue = body.estimatedValue;
     if (body.timeline !== undefined) updates.timeline = body.timeline;
     if (body.message !== undefined) updates.message = body.message;
-    if (body.assignedToId !== undefined) updates.assignedToId = body.assignedToId;
+    if (body.assignedToId !== undefined) {
+      if (body.assignedToId) {
+        await assertUserInOrganization(ctx.organization.id, body.assignedToId);
+      }
+      updates.assignedToId = body.assignedToId;
+    }
     if (body.optedOut !== undefined) {
       updates.optedOut = body.optedOut;
       if (body.optedOut) updates.status = "opted_out";
