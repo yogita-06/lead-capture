@@ -50,7 +50,22 @@ export async function POST(req: NextRequest) {
     const body = AssistantQuerySchema.parse(await req.json());
 
     let convId = body.conversationId;
-    if (!convId) {
+    if (convId) {
+      const [existingConv] = await db
+        .select({ id: aiConversations.id })
+        .from(aiConversations)
+        .where(
+          and(
+            eq(aiConversations.id, convId),
+            eq(aiConversations.organizationId, ctx.organization.id),
+            eq(aiConversations.userId, ctx.user.id)
+          )
+        )
+        .limit(1);
+      if (!existingConv) {
+        throw new AppError("Conversation not found", 404, "NOT_FOUND");
+      }
+    } else {
       const [created] = await db
         .insert(aiConversations)
         .values({

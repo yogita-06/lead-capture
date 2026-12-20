@@ -20,7 +20,7 @@ const PublicFormSubmitSchema = z.object({
   budgetRange: z.string().max(100).optional(),
   timeline: z.string().max(100).optional(),
   message: z.string().max(3000).optional(),
-  consentGiven: z.boolean().default(true),
+  consentGiven: z.boolean().default(false),
   honeypot: z.string().max(200).optional(),
 });
 
@@ -59,7 +59,7 @@ export async function POST(
     await ensureDbReady();
     const { slug } = await context.params;
     const ip = req.headers.get("x-forwarded-for") || "local";
-    const rl = checkRateLimit(`public_form:${slug}:${ip}`, 15, 60_000);
+    const rl = await checkRateLimit(`public_form:${slug}:${ip}`, 15, 60_000);
     if (!rl.allowed) {
       throw new AppError("Too many submissions. Please try again shortly.", 429, "RATE_LIMITED");
     }
@@ -79,6 +79,10 @@ export async function POST(
     }
 
     const body = PublicFormSubmitSchema.parse(await req.json());
+
+    if (form.requireConsent && !body.consentGiven) {
+      throw new AppError("Communication consent is required to submit this form", 422, "CONSENT_REQUIRED");
+    }
 
     // Honeypot spam protection
     if (body.honeypot && body.honeypot.trim().length > 0) {

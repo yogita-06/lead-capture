@@ -1,7 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
 import { and, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { aiUsageRecords } from "@/db/schema";
+import { aiUsageRecords, organizations } from "@/db/schema";
 import { logEvent } from "@/lib/logger";
 
 export interface AiGenerationOptions {
@@ -44,6 +44,16 @@ export async function checkAndRecordAiUsage(
 export async function generateWithAiProvider(
   opts: AiGenerationOptions
 ): Promise<AiGenerationResult | null> {
+  const [org] = await db
+    .select({ isDemo: organizations.isDemo })
+    .from(organizations)
+    .where(eq(organizations.id, opts.organizationId))
+    .limit(1);
+
+  if (org?.isDemo && process.env.ALLOW_DEMO_LIVE_AI !== "true") {
+    return null;
+  }
+
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey.trim().length === 0) {
     return null;

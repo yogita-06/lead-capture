@@ -1,5 +1,8 @@
 import { NextRequest } from "next/server";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { db } from "@/db";
+import { leads } from "@/db/schema";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { requireAuth } from "@/lib/auth";
 import { ingestLead } from "@/lib/services/lead-intake";
@@ -28,6 +31,7 @@ export async function POST(req: NextRequest) {
 
     let imported = 0;
     let duplicates = 0;
+    let skippedDuplicates = 0;
     const invalidRows: Array<{ row: number; reason: string }> = [];
 
     for (let i = 0; i < body.rows.length; i++) {
@@ -40,20 +44,41 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      const res = await ingestLead({
+      const normalizedEmail = parsed.data.email.trim().toLowerCase();
+      const [existing] = await db
+        .select({ id: leads.id })
+        .from(leads)
+        .where(
+          and(
+            eq(leads.organizationId, ctx.organization.id),
+            sql`lower(${leads.email}) = ${normalizedEmail}`
+          )
+        )
+        .limit(1);
+
+      if (existing) {
+        duplicates += 1;
+        if (body.skipDuplicates) {
+          skippedDuplicates += 1;
+          continue;
+        }
+      }
+
+      await ingestLead({
         organizationId: ctx.organization.id,
         actorId: ctx.user.id,
         ...parsed.data,
+        consentGiven: false,
         sourceName: "CSV Import",
       });
 
-      if (res.duplicate) duplicates += 1;
       imported += 1;
     }
 
     return apiSuccess({
       imported,
       duplicates,
+      skippedDuplicates,
       invalidRows,
     });
   } catch (err) {

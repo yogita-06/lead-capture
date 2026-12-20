@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { auditLogs, leads, pipelineStages, users } from "@/db/schema";
 import { apiError, apiSuccess } from "@/lib/api-response";
-import { requireAuth } from "@/lib/auth";
+import { requireAuth, assertUserInOrganization } from "@/lib/auth";
 import { ingestLead } from "@/lib/services/lead-intake";
 
 const CreateLeadSchema = z.object({
@@ -136,6 +136,10 @@ export async function POST(req: NextRequest) {
     const ctx = await requireAuth("sales_rep");
     const body = CreateLeadSchema.parse(await req.json());
 
+    if (body.assignedToId) {
+      await assertUserInOrganization(ctx.organization.id, body.assignedToId);
+    }
+
     const result = await ingestLead({
       organizationId: ctx.organization.id,
       actorId: ctx.user.id,
@@ -158,6 +162,9 @@ export async function PATCH(req: NextRequest) {
       updatedAt: new Date(),
     };
     if (body.action === "assign") {
+      if (body.assignedToId) {
+        await assertUserInOrganization(ctx.organization.id, body.assignedToId);
+      }
       updatePayload.assignedToId = body.assignedToId ?? null;
     } else if (body.action === "status" && body.status) {
       updatePayload.status = body.status;

@@ -183,28 +183,40 @@ export async function ensureDemoWorkspace(): Promise<{
   return seedDemoWorkspace();
 }
 
-export async function seedDemoWorkspace(): Promise<{
+export async function seedDemoWorkspace(options?: {
+  slug?: string;
+  userId?: string;
+}): Promise<{
   demoOrgId: string;
   demoUserId: string;
 }> {
   await ensureDbReady();
 
-  // Remove old demo org if resetting
-  await db.delete(organizations).where(eq(organizations.slug, DEMO_ORG_SLUG));
+  const targetSlug = options?.slug ?? DEMO_ORG_SLUG;
+
+  // Remove only the targeted demo org if resetting
+  await db.delete(organizations).where(eq(organizations.slug, targetSlug));
 
   const demoPasswordHash = await hashPassword("LeadPilotDemo2026!");
 
-  let [demoUser] = await db
-    .select()
-    .from(users)
-    .where(eq(users.email, DEMO_USER_EMAIL))
-    .limit(1);
+  let demoUser: typeof users.$inferSelect | undefined;
+  if (options?.userId) {
+    const [found] = await db.select().from(users).where(eq(users.id, options.userId)).limit(1);
+    demoUser = found;
+  } else if (targetSlug === DEMO_ORG_SLUG) {
+    const [found] = await db.select().from(users).where(eq(users.email, DEMO_USER_EMAIL)).limit(1);
+    demoUser = found;
+  }
 
   if (!demoUser) {
+    const demoEmail =
+      targetSlug === DEMO_ORG_SLUG
+        ? DEMO_USER_EMAIL
+        : `visitor.${targetSlug}@demo.leadpilot.local`;
     [demoUser] = await db
       .insert(users)
       .values({
-        email: DEMO_USER_EMAIL,
+        email: demoEmail,
         name: "Jordan Mercer (Demo)",
         passwordHash: demoPasswordHash,
         emailVerified: true,
@@ -242,7 +254,7 @@ export async function seedDemoWorkspace(): Promise<{
     .insert(organizations)
     .values({
       name: "Apex Digital Studio (Demo)",
-      slug: DEMO_ORG_SLUG,
+      slug: targetSlug,
       industry: "B2B Software & Revenue Automation",
       website: "https://apex-demo.example.com",
       timezone: "America/New_York",
@@ -264,14 +276,25 @@ export async function seedDemoWorkspace(): Promise<{
 
   const { stages, sources, templates } = await createDefaultOrgResources(demoOrg.id);
 
-  await db.insert(formConfigurations).values({
-    organizationId: demoOrg.id,
-    name: "Apex Demo Lead Form",
-    slug: "apex-digital-demo",
-    headline: "Request a Custom Automation Blueprint",
-    description: "Tell us about your lead workflow and we will prepare a tailored plan.",
-    services: SERVICES,
-  });
+  if (targetSlug === DEMO_ORG_SLUG) {
+    await db.insert(formConfigurations).values({
+      organizationId: demoOrg.id,
+      name: "Apex Demo Lead Form",
+      slug: "apex-digital-demo",
+      headline: "Request a Custom Automation Blueprint",
+      description: "Tell us about your lead workflow and we will prepare a tailored plan.",
+      services: SERVICES,
+    });
+  } else {
+    await db.insert(formConfigurations).values({
+      organizationId: demoOrg.id,
+      name: "Apex Demo Lead Form",
+      slug: targetSlug,
+      headline: "Request a Custom Automation Blueprint",
+      description: "Tell us about your lead workflow and we will prepare a tailored plan.",
+      services: SERVICES,
+    });
+  }
 
   const reps = [demoUser.id, repOne.id, repTwo.id];
   const now = Date.now();

@@ -167,15 +167,20 @@ export async function triggerWorkflowsForEvent(opts: {
             const signature = secret
               ? crypto.createHmac("sha256", secret).update(payload).digest("hex")
               : "";
-            await fetch(webhookUrl, {
+            const res = await fetch(webhookUrl, {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
                 ...(signature ? { "x-leadpilot-signature": signature } : {}),
               },
               body: payload,
+              signal: AbortSignal.timeout(8000),
             });
-            actionResults.push("trigger_n8n_webhook:sent");
+            if (!res.ok) {
+              const errText = await res.text().catch(() => "");
+              throw new Error(`n8n webhook returned HTTP ${res.status}: ${errText.slice(0, 200)}`);
+            }
+            actionResults.push(`trigger_n8n_webhook:sent:${res.status}`);
           } else {
             actionResults.push("trigger_n8n_webhook:simulated");
           }

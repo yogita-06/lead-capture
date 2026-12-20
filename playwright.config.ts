@@ -22,6 +22,8 @@ export default defineConfig({
     timeout: 60_000,
     env: {
       NEXT_TEST_WASM_DIR: `${process.cwd()}\\node_modules\\@next\\swc-wasm-nodejs`,
+      ALLOW_LOCAL_PGLITE: "true",
+      AUTH_SECRET: "e2e-local-only-test-secret-key-minimum-32-chars",
     },
   },
 });

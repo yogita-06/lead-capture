@@ -16,7 +16,7 @@ export type OrgRole = (typeof ROLE_VALUES)[number];
 export const CLASSIFICATION_VALUES = ["hot", "warm", "cold", "needs_review", "invalid"] as const;
 export type LeadClassification = (typeof CLASSIFICATION_VALUES)[number];
 
-export const EMAIL_STATUS_VALUES = ["draft", "approved", "scheduled", "sent", "failed", "cancelled"] as const;
+export const EMAIL_STATUS_VALUES = ["draft", "approved", "scheduled", "sending", "sent", "failed", "cancelled"] as const;
 export type EmailDraftStatus = (typeof EMAIL_STATUS_VALUES)[number];
 
 export const users = pgTable(
@@ -61,6 +61,7 @@ export const organizations = pgTable(
     onboardingStep: integer("onboarding_step").notNull().default(1),
     brandAccentColor: text("brand_accent_color").notNull().default("#6366F1"),
     brandLogoUrl: text("brand_logo_url"),
+    webhookSecretHash: text("webhook_secret_hash"),
     servicesOffered: jsonb("services_offered").$type<string[]>().notNull().default([]),
     idealCustomer: text("ideal_customer"),
     typicalBudget: text("typical_budget"),
@@ -237,7 +238,7 @@ export const leads = pgTable(
     classification: text("classification").$type<LeadClassification>().notNull().default("needs_review"),
     priority: text("priority").notNull().default("medium"), // high | medium | low
     status: text("status").notNull().default("active"), // active | archived | won | lost | opted_out
-    consentGiven: boolean("consent_given").notNull().default(true),
+    consentGiven: boolean("consent_given").notNull().default(false),
     optedOut: boolean("opted_out").notNull().default(false),
     lastContactedAt: timestamp("last_contacted_at", { withTimezone: true }),
     nextFollowUpAt: timestamp("next_follow_up_at", { withTimezone: true }),
@@ -765,3 +766,9 @@ export const auditLogs = pgTable(
   },
   (table) => [index("audit_logs_org_idx").on(table.organizationId, table.createdAt)]
 );
+
+export const rateLimitBuckets = pgTable("rate_limit_buckets", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull().default(1),
+  resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+});

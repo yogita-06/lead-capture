@@ -11,7 +11,7 @@ export async function ensureDbReady(): Promise<void> {
   if (!bootstrapPromise) {
     bootstrapPromise = (async () => {
       const check = await pgliteClient.query<{ count: string }>(
-        `SELECT count(*)::text AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'users';`
+        `SELECT count(*)::text AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'rate_limit_buckets';`
       );
       if (Number(check.rows[0]?.count ?? 0) > 0) {
         return;

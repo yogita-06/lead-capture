@@ -64,6 +64,17 @@ export async function POST(req: NextRequest) {
       throw new AppError("Invalid start or end time", 400, "INVALID_TIME_RANGE");
     }
 
+    if (body.leadId) {
+      const [lead] = await db
+        .select({ id: leads.id })
+        .from(leads)
+        .where(and(eq(leads.id, body.leadId), eq(leads.organizationId, ctx.organization.id)))
+        .limit(1);
+      if (!lead) {
+        throw new AppError("Referenced lead not found in organization", 404, "NOT_FOUND");
+      }
+    }
+
     if (body.idempotencyKey) {
       const [existing] = await db
         .select()
