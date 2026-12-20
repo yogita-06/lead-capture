@@ -19,17 +19,19 @@ export function BlurText({
   }
 
   return (
-    <span className={cn("inline-flex flex-wrap gap-x-[0.28em]", className)}>
+    <span className={cn("inline-flex flex-wrap justify-center", className)}>
       {words.map((word, idx) => (
-        <motion.span
-          key={`${word}-${idx}`}
-          initial={{ opacity: 0, filter: "blur(8px)", y: 8 }}
-          animate={{ opacity: 1, filter: "blur(0px)", y: 0 }}
-          transition={{ duration: 0.45, delay: idx * 0.05, ease: "easeOut" }}
-          className="inline-block"
-        >
-          {word}
-        </motion.span>
+        <React.Fragment key={`${word}-${idx}`}>
+          <motion.span
+            initial={{ opacity: 0, filter: "blur(8px)", y: 8 }}
+            animate={{ opacity: 1, filter: "blur(0px)", y: 0 }}
+            transition={{ duration: 0.45, delay: idx * 0.05, ease: "easeOut" }}
+            className="inline-block"
+          >
+            {word}
+          </motion.span>
+          {idx < words.length - 1 && <span className="whitespace-pre"> </span>}
+        </React.Fragment>
       ))}
     </span>
   );
