@@ -1,5 +1,5 @@
-import { drizzle as drizzleNeon } from "drizzle-orm/neon-http";
-import { neon } from "@neondatabase/serverless";
+import { drizzle as drizzleNeon } from "drizzle-orm/neon-serverless";
+import { Pool } from "@neondatabase/serverless";
 import { drizzle as drizzlePglite, type PgliteDatabase } from "drizzle-orm/pglite";
 import { PGlite } from "@electric-sql/pglite";
 import * as schema from "./schema";
@@ -16,8 +16,8 @@ const globalForDb = globalThis as unknown as {
 function createDb(): { db: AppDatabase; client?: PGlite } {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   if (databaseUrl && databaseUrl.length > 0) {
-    const sql = neon(databaseUrl);
-    const db = drizzleNeon(sql, { schema }) as unknown as AppDatabase;
+    const pool = new Pool({ connectionString: databaseUrl });
+    const db = drizzleNeon(pool, { schema }) as unknown as AppDatabase;
     return { db };
   }
 
